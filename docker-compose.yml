@@ -36,7 +36,6 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
-      - "443:443"
     volumes:
       - ./Caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -44,6 +43,15 @@ services:
     depends_on:
       - frontend
       - backend
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    profiles:
+      - tunnel
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - caddy
 
 volumes:
   postgres_data:
