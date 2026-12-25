@@ -15,13 +15,14 @@ export default function RotationHandle({
 }: RotationHandleProps) {
   const cx = bounds.x + bounds.width / 2;
   const stemLength = 26 / zoom;
-  const handleY = bounds.y - stemLength - 6 / zoom;
-  const radius = 6.5 / zoom;
+  const radius = 8.5 / zoom;
+  const handleY = bounds.y - stemLength - radius;
 
   const badgeW = 48 / zoom;
   const badgeH = 22 / zoom;
   const badgeY = handleY - 26 / zoom;
   const fontSize = 11 / zoom;
+  const iconScale = 10 / 24 / zoom;
 
   return (
     <g>
@@ -31,22 +32,38 @@ export default function RotationHandle({
         x2={cx}
         y2={handleY + radius}
         stroke="#6259c7"
-        strokeWidth={1.2}
+        strokeWidth={1.25}
         vectorEffect="non-scaling-stroke"
         pointerEvents="none"
       />
-      <circle
+      <g
         data-handle="rotate"
-        cx={cx}
-        cy={handleY}
-        r={radius}
-        fill="#ffffff"
-        stroke="#6259c7"
-        strokeWidth={2}
-        vectorEffect="non-scaling-stroke"
+        className="rotate-handle"
         style={{ cursor: "grab" }}
         onPointerDown={onStartRotate}
-      />
+      >
+        <circle
+          cx={cx}
+          cy={handleY}
+          r={radius}
+          fill="#ffffff"
+          stroke="#6259c7"
+          strokeWidth={1.8}
+          vectorEffect="non-scaling-stroke"
+        />
+        <g
+          transform={`translate(${cx - 12 * iconScale}, ${handleY - 12 * iconScale}) scale(${iconScale})`}
+          fill="none"
+          stroke="#6259c7"
+          strokeWidth={2.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          pointerEvents="none"
+        >
+          <path d="M20 12a8 8 0 1 1-2.3-5.6" />
+          <polyline points="20 3 20 8 15 8" />
+        </g>
+      </g>
       {activeAngle !== null && (
         <g pointerEvents="none">
           <rect

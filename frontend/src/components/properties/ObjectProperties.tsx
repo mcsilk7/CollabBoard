@@ -1,6 +1,13 @@
 "use client";
 
 import { CanvasObject } from "@/types/canvas";
+import {
+  DuplicateIcon,
+  LockIcon,
+  RotateResetIcon,
+  TrashIcon,
+  UnlockIcon,
+} from "@/components/icons/BoardIcons";
 
 interface ObjectPropertiesProps {
   selectedElements: CanvasObject[];
@@ -40,7 +47,8 @@ export default function ObjectProperties({
         </strong>
         {anyLocked && (
           <span className="lock-pill">
-            {allLocked ? "Zablokowane" : "Częściowo zabl."}
+            <LockIcon size={11} />
+            <span>{allLocked ? "Zablokowane" : "Częściowo"}</span>
           </span>
         )}
       </div>
@@ -85,9 +93,10 @@ export default function ObjectProperties({
                 type="button"
                 className="properties-mini-btn"
                 onClick={() => onChangeRotation(0)}
-                title="Wyzeruj obrót"
+                title="Wyzeruj obrót (0°)"
+                aria-label="Wyzeruj obrót"
               >
-                0°
+                <RotateResetIcon size={13} />
               </button>
             )}
           </div>
@@ -101,14 +110,16 @@ export default function ObjectProperties({
           onClick={onToggleLock}
           title={allLocked ? "Odblokuj zaznaczenie" : "Zablokuj zaznaczenie"}
         >
-          {allLocked ? "🔓 Odblokuj" : "🔒 Zablokuj"}
+          {allLocked ? <UnlockIcon size={14} /> : <LockIcon size={14} />}
+          <span>{allLocked ? "Odblokuj" : "Zablokuj"}</span>
         </button>
         <button
           type="button"
           onClick={onDuplicate}
           title="Duplikuj (Ctrl+D)"
         >
-          ⧉ Duplikuj
+          <DuplicateIcon size={14} />
+          <span>Duplikuj</span>
         </button>
         <button
           type="button"
@@ -117,7 +128,8 @@ export default function ObjectProperties({
           onClick={onDelete}
           title="Usuń (Delete)"
         >
-          ✕ Usuń
+          <TrashIcon size={14} />
+          <span>Usuń</span>
         </button>
       </div>
     </aside>

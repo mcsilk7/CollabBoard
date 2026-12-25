@@ -2,6 +2,14 @@
 
 import { useEffect, useRef } from "react";
 import { ContextMenuState } from "@/types/canvas";
+import {
+  CopyIcon,
+  DuplicateIcon,
+  LockIcon,
+  PasteIcon,
+  TrashIcon,
+  UnlockIcon,
+} from "@/components/icons/BoardIcons";
 
 interface ContextMenuProps {
   menu: ContextMenuState | null;
@@ -45,8 +53,8 @@ export default function ContextMenu({
 
   if (!menu) return null;
 
-  const menuWidth = 210;
-  const menuHeight = 230;
+  const menuWidth = 224;
+  const menuHeight = 236;
   const left =
     typeof window !== "undefined"
       ? Math.min(menu.x, Math.max(8, window.innerWidth - menuWidth - 8))
@@ -74,7 +82,10 @@ export default function ContextMenu({
         disabled={!hasSelection}
         onClick={() => run(onCopy)}
       >
-        <span>Kopiuj</span>
+        <span className="menu-item-label">
+          <CopyIcon size={15} />
+          <span>Kopiuj</span>
+        </span>
         <kbd>Ctrl+C</kbd>
       </button>
       <button
@@ -82,7 +93,10 @@ export default function ContextMenu({
         disabled={!hasClipboard}
         onClick={() => run(onPaste)}
       >
-        <span>Wklej</span>
+        <span className="menu-item-label">
+          <PasteIcon size={15} />
+          <span>Wklej</span>
+        </span>
         <kbd>Ctrl+V</kbd>
       </button>
       <button
@@ -90,7 +104,10 @@ export default function ContextMenu({
         disabled={!hasSelection}
         onClick={() => run(onDuplicate)}
       >
-        <span>Duplikuj</span>
+        <span className="menu-item-label">
+          <DuplicateIcon size={15} />
+          <span>Duplikuj</span>
+        </span>
         <kbd>Ctrl+D</kbd>
       </button>
       <div className="context-menu-divider" />
@@ -99,8 +116,10 @@ export default function ContextMenu({
         disabled={!hasSelection}
         onClick={() => run(onToggleLock)}
       >
-        <span>{allLocked ? "Odblokuj" : "Zablokuj"}</span>
-        <kbd>{allLocked ? "🔓" : "🔒"}</kbd>
+        <span className="menu-item-label">
+          {allLocked ? <UnlockIcon size={15} /> : <LockIcon size={15} />}
+          <span>{allLocked ? "Odblokuj" : "Zablokuj"}</span>
+        </span>
       </button>
       <button
         role="menuitem"
@@ -108,7 +127,10 @@ export default function ContextMenu({
         disabled={!hasSelection || !anyUnlocked}
         onClick={() => run(onDelete)}
       >
-        <span>Usuń</span>
+        <span className="menu-item-label">
+          <TrashIcon size={15} />
+          <span>Usuń</span>
+        </span>
         <kbd>Del</kbd>
       </button>
     </div>

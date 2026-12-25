@@ -76,3 +76,45 @@ export interface ContextMenuState {
   canvasPoint: Point;
   targetId: string | null;
 }
+
+export type BoardRole = "owner" | "editor" | "viewer";
+
+export type ConnectionStatus =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "offline"
+  | "revoked"
+  | "error";
+
+export type SaveStatus =
+  | "saved"
+  | "saving"
+  | "offline"
+  | "reconnecting"
+  | "error";
+
+export interface ParticipantPresence {
+  clientId: number;
+  sessionId: string;
+  name: string;
+  color: string;
+  role: BoardRole;
+  cursor: Point | null;
+  editingIds: string[];
+  leaseExpiresAt: number;
+  status: "online" | "reconnecting";
+  isSelf?: boolean;
+}
+
+export interface BoardInvite {
+  id: string;
+  board_id: string;
+  role: "editor" | "viewer";
+  label: string | null;
+  max_uses: number | null;
+  uses_count: number;
+  expires_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}

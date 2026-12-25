@@ -10,6 +10,7 @@ interface KeyboardShortcutHandlers {
   onRedo: () => void;
   onDelete: () => void;
   onEscape: () => void;
+  onSelectTool?: (key: string) => void;
   onSpaceDown?: () => void;
   onSpaceUp?: () => void;
   onShiftChange?: (pressed: boolean) => void;
@@ -97,6 +98,10 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers) {
         event.preventDefault();
         h.onSelectAll();
         return;
+      }
+
+      if (!mod && !event.altKey && !event.shiftKey && key.length === 1) {
+        h.onSelectTool?.(key);
       }
     };
 

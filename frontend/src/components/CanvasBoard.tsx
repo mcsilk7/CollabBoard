@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BoardRole,
   CanvasObject,
   ContextMenuState,
   Guide,
   Point,
   ResizeHandle,
+  SaveStatus,
   Tool,
   ViewState,
 } from "@/types/canvas";
@@ -15,28 +17,63 @@ import {
   getElementBounds,
   normalizeAngle,
 } from "@/services/objectOperations";
-import { useHistory } from "@/hooks/useHistory";
+import {
+  createOrRegisterBoard,
+  getStoredDisplayName,
+  getStoredOwnerToken,
+  resolveInviteToken,
+  saveDisplayName,
+  saveOwnerToken,
+} from "@/services/api";
+import { useCollaboration } from "@/hooks/useCollaboration";
 import { useSelection } from "@/hooks/useSelection";
 import { useTransform } from "@/hooks/useTransform";
 import { useClipboard } from "@/hooks/useClipboard";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import TransformOverlay from "@/components/canvas/TransformOverlay";
+import RemoteCursors from "@/components/canvas/RemoteCursors";
 import ContextMenu from "@/components/toolbar/ContextMenu";
 import ObjectProperties from "@/components/properties/ObjectProperties";
+import PresenceBar from "@/components/toolbar/PresenceBar";
+import ShareModal from "@/components/toolbar/ShareModal";
+import GuestJoinModal from "@/components/toolbar/GuestJoinModal";
+import {
+  BackIcon,
+  RedoIcon,
+  SnapIcon,
+  ToolIcon,
+  TrashIcon,
+  UndoIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "@/components/icons/BoardIcons";
 
-const tools: { id: Tool; label: string; icon: string }[] = [
-  { id: "select", label: "Zaznaczanie", icon: "↖" },
-  { id: "hand", label: "Przesuwanie", icon: "✋" },
-  { id: "pen", label: "Ołówek", icon: "✎" },
-  { id: "eraser", label: "Gumka", icon: "◇" },
-  { id: "text", label: "Tekst", icon: "T" },
-  { id: "line", label: "Linia", icon: "╱" },
-  { id: "arrow", label: "Strzałka", icon: "➜" },
-  { id: "rectangle", label: "Prostokąt", icon: "□" },
-  { id: "ellipse", label: "Koło", icon: "○" },
-  { id: "diamond", label: "Romb", icon: "◇" },
-  { id: "triangle", label: "Trójkąt", icon: "△" },
+const tools: { id: Tool; label: string; shortcut?: string }[] = [
+  { id: "select", label: "Zaznaczanie", shortcut: "V" },
+  { id: "hand", label: "Przesuwanie", shortcut: "H" },
+  { id: "pen", label: "Ołówek", shortcut: "P" },
+  { id: "eraser", label: "Gumka", shortcut: "E" },
+  { id: "text", label: "Tekst", shortcut: "T" },
+  { id: "line", label: "Linia", shortcut: "L" },
+  { id: "arrow", label: "Strzałka", shortcut: "A" },
+  { id: "rectangle", label: "Prostokąt", shortcut: "R" },
+  { id: "ellipse", label: "Koło", shortcut: "O" },
+  { id: "diamond", label: "Romb", shortcut: "D" },
+  { id: "triangle", label: "Trójkąt" },
 ];
+
+const shortcutToTool: Record<string, Tool> = {
+  v: "select",
+  h: "hand",
+  p: "pen",
+  e: "eraser",
+  t: "text",
+  l: "line",
+  a: "arrow",
+  r: "rectangle",
+  o: "ellipse",
+  d: "diamond",
+};
 
 const toolbarGroups: Tool[][] = [
   ["select", "hand"],
@@ -47,12 +84,18 @@ const toolbarGroups: Tool[][] = [
 
 const penColors = ["#172033", "#6259c7", "#e05666", "#e09a38", "#44a36f", "#3d83c5"];
 
+const SAVE_STATUS_LABELS: Record<SaveStatus, string> = {
+  saved: "Zapisano",
+  saving: "Zapisywanie…",
+  offline: "Brak połączenia",
+  reconnecting: "Ponowne łączenie…",
+  error: "Błąd zapisu",
+};
+
 export default function CanvasBoard({ boardId }: { boardId: string }) {
   const [tool, setTool] = useState<Tool>("select");
   const [view, setView] = useState<ViewState>({ x: 0, y: 0, zoom: 1 });
   const [draft, setDraft] = useState<CanvasObject | null>(null);
-  const [boardTitle, setBoardTitle] = useState("Nowa tablica");
-  const [saved, setSaved] = useState(true);
   const [mobileReadOnly, setMobileReadOnly] = useState(false);
   const [smartSnap, setSmartSnap] = useState(false);
   const [guides, setGuides] = useState<Guide[]>([]);
@@ -61,8 +104,19 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
   const [eraserTrail, setEraserTrail] = useState<Point[]>([]);
   const [textEditor, setTextEditor] = useState<{ x: number; y: number; value: string } | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const hydratedRef = useRef(false);
+  // Auth & Guest join state
+  const [authReady, setAuthReady] = useState(false);
+  const [needsGuestJoin, setNeedsGuestJoin] = useState(false);
+  const [accessError, setAccessError] = useState<string | null>(null);
+  const [role, setRole] = useState<BoardRole>("owner");
+  const [ownerToken, setOwnerToken] = useState<string | null>(null);
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
+  const [inviteTitle, setInviteTitle] = useState("Nowa tablica");
+  const [displayName, setDisplayName] = useState("Właściciel");
+
   const gesture = useRef<{ startX: number; startY: number; viewX: number; viewY: number } | null>(null);
   const rightClickRef = useRef<{
     startX: number;
@@ -80,19 +134,140 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
   const eraserPointRef = useRef<Point | null>(null);
   const eraserTrailRef = useRef<Point[]>([]);
   const textEditorCancelledRef = useRef(false);
+  const noticeTimerRef = useRef<number | null>(null);
+
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
+    if (noticeTimerRef.current) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => setNotice(null), 3200);
+  }, []);
+
+  // Resolve board access (owner token vs guest invite link)
+  useEffect(() => {
+    let cancelled = false;
+    setMobileReadOnly(window.matchMedia("(max-width: 760px)").matches);
+
+    async function initAccess() {
+      const params = new URLSearchParams(window.location.search);
+      const urlInvite = params.get("invite");
+      const savedName = getStoredDisplayName();
+
+      if (urlInvite) {
+        try {
+          const resolved = await resolveInviteToken(boardId, urlInvite);
+          if (cancelled) return;
+          if (!resolved.valid || !resolved.role) {
+            setAccessError(
+              resolved.reason === "Invite revoked"
+                ? "Ten link zaproszenia został unieważniony."
+                : resolved.reason === "Invite expired"
+                  ? "Ten link zaproszenia wygasł."
+                  : resolved.reason === "Invite usage limit reached"
+                    ? "Osiągnięto limit użyć tego zaproszenia."
+                    : "Nieprawidłowy link zaproszenia do tej tablicy."
+            );
+            setNeedsGuestJoin(true);
+            return;
+          }
+          setInviteToken(urlInvite);
+          setRole(resolved.role);
+          setInviteTitle(resolved.title || "Tablica");
+          setDisplayName(savedName);
+          if (resolved.role === "viewer") setTool("hand");
+          setNeedsGuestJoin(true);
+        } catch {
+          if (!cancelled) {
+            setAccessError("Nie udało się połączyć z serwerem, aby zweryfikować zaproszenie.");
+            setNeedsGuestJoin(true);
+          }
+        }
+        return;
+      }
+
+      // Owner flow
+      setDisplayName(savedName || "Właściciel");
+      const existingOwner = getStoredOwnerToken(boardId);
+      if (existingOwner) {
+        if (!cancelled) {
+          setOwnerToken(existingOwner);
+          setRole("owner");
+          setAuthReady(true);
+        }
+        return;
+      }
+
+      // Register legacy/new board on server to obtain ownerToken
+      let legacyTitle = "Nowa tablica";
+      try {
+        const stored = localStorage.getItem(`collabboard:${boardId}`);
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          if (typeof parsed?.title === "string" && parsed.title.trim()) {
+            legacyTitle = parsed.title.trim();
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        const created = await createOrRegisterBoard({ id: boardId, title: legacyTitle });
+        if (cancelled) return;
+        saveOwnerToken(boardId, created.ownerToken);
+        setOwnerToken(created.ownerToken);
+        setRole("owner");
+        setAuthReady(true);
+      } catch (err) {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : "";
+        if (msg.includes("409")) {
+          setAccessError("Ta tablica jest chroniona — wymagany jest link zaproszenia od właściciela.");
+          setNeedsGuestJoin(true);
+        } else {
+          // Backend temporarily unreachable: allow local viewing/retry with a fallback token
+          setRole("owner");
+          setAuthReady(true);
+        }
+      }
+    }
+
+    initAccess();
+    return () => {
+      cancelled = true;
+    };
+  }, [boardId]);
+
+  const isReadOnly = mobileReadOnly || role === "viewer";
 
   const {
     elements,
-    committedElements,
-    commitVersion,
+    boardTitle,
+    setBoardTitle,
+    connectionStatus,
+    saveStatus,
     canUndo,
     canRedo,
-    hydrate,
+    participants,
+    activeLeases,
     commitChange,
     setLivePreview,
     undo,
     redo,
-  } = useHistory([]);
+    updateCursor,
+    acquireLease,
+    releaseLease,
+  } = useCollaboration({
+    boardId,
+    enabled: authReady && !needsGuestJoin && !accessError,
+    role,
+    displayName,
+    ownerToken,
+    inviteToken,
+    onRevoked: (reason) => {
+      setAccessError(reason);
+      setNeedsGuestJoin(true);
+    },
+  });
 
   const {
     selectedIds,
@@ -130,60 +305,6 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
 
   const { hasClipboard, copy, paste, duplicate } = useClipboard();
 
-  // Hydrate board from localStorage
-  useEffect(() => {
-    hydratedRef.current = false;
-    const stored = localStorage.getItem(`collabboard:${boardId}`);
-    if (stored) {
-      try {
-        const data = JSON.parse(stored);
-        hydrate(Array.isArray(data?.elements) ? data.elements : []);
-        setBoardTitle(typeof data?.title === "string" ? data.title : "Nowa tablica");
-      } catch {
-        localStorage.removeItem(`collabboard:${boardId}`);
-        hydrate([]);
-        setBoardTitle("Nowa tablica");
-      }
-    } else {
-      hydrate([]);
-      setBoardTitle("Nowa tablica");
-    }
-    setSaved(true);
-    hydratedRef.current = true;
-    setMobileReadOnly(window.matchMedia("(max-width: 760px)").matches);
-  }, [boardId, hydrate]);
-
-  // Auto-save ONLY after committed changes or title edits (never on live drag frames)
-  useEffect(() => {
-    if (!hydratedRef.current) return;
-    setSaved(false);
-    const timer = window.setTimeout(() => {
-      localStorage.setItem(
-        `collabboard:${boardId}`,
-        JSON.stringify({ title: boardTitle, elements: committedElements })
-      );
-      try {
-        const rawList = localStorage.getItem("collabboard_boards");
-        if (rawList) {
-          const list = JSON.parse(rawList);
-          if (Array.isArray(list)) {
-            const updatedList = list.map((b: { id: string; title: string; updatedAt: string }) =>
-              b.id === boardId
-                ? { ...b, title: boardTitle, updatedAt: new Date().toISOString() }
-                : b
-            );
-            localStorage.setItem("collabboard_boards", JSON.stringify(updatedList));
-          }
-        }
-      } catch {
-        // ignore board list sync error
-      }
-      setSaved(true);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [commitVersion, boardTitle, boardId, committedElements]);
-
-  // Prune stale selected IDs after undo/redo or delete
   useEffect(() => {
     const valid = new Set(elements.map((el) => el.id));
     pruneSelection(valid);
@@ -201,21 +322,23 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
   );
 
   const deleteSelected = useCallback(() => {
-    if (mobileReadOnly) return;
+    if (isReadOnly) return;
     const ids = new Set(selectedIdsRef.current);
     if (ids.size === 0) return;
 
-    const removable = elements.filter((el) => ids.has(el.id) && !el.locked);
+    const removable = elements.filter(
+      (el) => ids.has(el.id) && !el.locked && !activeLeases.has(el.id)
+    );
     if (removable.length === 0) return;
 
     const removableIds = new Set(removable.map((el) => el.id));
     commitChange((current) => current.filter((item) => !removableIds.has(item.id)));
     const remainingSelected = selectedIdsRef.current.filter((id) => !removableIds.has(id));
     selectMultiple(remainingSelected);
-  }, [commitChange, elements, mobileReadOnly, selectMultiple, selectedIdsRef]);
+  }, [activeLeases, commitChange, elements, isReadOnly, selectMultiple, selectedIdsRef]);
 
   const toggleLockSelected = useCallback(() => {
-    if (mobileReadOnly) return;
+    if (isReadOnly) return;
     const ids = new Set(selectedIdsRef.current);
     if (ids.size === 0) return;
 
@@ -230,11 +353,11 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
         ids.has(item.id) ? { ...item, locked: nextLocked } : item
       )
     );
-  }, [commitChange, elements, mobileReadOnly, selectedIdsRef]);
+  }, [commitChange, elements, isReadOnly, selectedIdsRef]);
 
   const handleChangeColor = useCallback(
     (color: string) => {
-      if (mobileReadOnly) return;
+      if (isReadOnly) return;
       const ids = new Set(selectedIdsRef.current);
       if (ids.size === 0) return;
       const hasUnlocked = elements.some((el) => ids.has(el.id) && !el.locked);
@@ -246,12 +369,12 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
         )
       );
     },
-    [commitChange, elements, mobileReadOnly, selectedIdsRef]
+    [commitChange, elements, isReadOnly, selectedIdsRef]
   );
 
   const handleChangeRotation = useCallback(
     (rotation: number) => {
-      if (mobileReadOnly) return;
+      if (isReadOnly) return;
       const ids = new Set(selectedIdsRef.current);
       if (ids.size === 0) return;
       const normalized = normalizeAngle(rotation);
@@ -266,29 +389,29 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
         )
       );
     },
-    [commitChange, elements, mobileReadOnly, selectedIdsRef]
+    [commitChange, elements, isReadOnly, selectedIdsRef]
   );
 
   const handleCopy = useCallback(() => {
-    if (mobileReadOnly) return;
+    if (isReadOnly) return;
     copy(selectedElements);
-  }, [copy, mobileReadOnly, selectedElements]);
+  }, [copy, isReadOnly, selectedElements]);
 
   const handlePaste = useCallback(
     (atPoint?: Point) => {
-      if (mobileReadOnly) return;
+      if (isReadOnly) return;
       paste(commitChange, selectMultiple, atPoint);
     },
-    [commitChange, mobileReadOnly, paste, selectMultiple]
+    [commitChange, isReadOnly, paste, selectMultiple]
   );
 
   const handleDuplicate = useCallback(() => {
-    if (mobileReadOnly) return;
+    if (isReadOnly) return;
     duplicate(selectedElements, commitChange, selectMultiple);
-  }, [commitChange, duplicate, mobileReadOnly, selectMultiple, selectedElements]);
+  }, [commitChange, duplicate, isReadOnly, selectMultiple, selectedElements]);
 
   useKeyboardShortcuts({
-    disabled: mobileReadOnly,
+    disabled: isReadOnly || needsGuestJoin || shareOpen,
     onCopy: handleCopy,
     onPaste: () => handlePaste(),
     onDuplicate: handleDuplicate,
@@ -302,6 +425,10 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
     onEscape: () => {
       setContextMenu(null);
       clearSelection();
+    },
+    onSelectTool: (key) => {
+      const nextTool = shortcutToTool[key];
+      if (nextTool) setTool(nextTool);
     },
     onSpaceDown: () => {
       spacePressed.current = true;
@@ -319,7 +446,6 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
   function pointerDown(event: React.PointerEvent<SVGSVGElement>) {
     setContextMenu(null);
 
-    // Right mouse button: drag -> pan, short click -> context menu
     if (event.button === 2) {
       event.preventDefault();
       const targetEl = (event.target as unknown as globalThis.Element)?.closest?.("[data-element-id]");
@@ -336,7 +462,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
       return;
     }
 
-    if (spacePressed.current) {
+    if (spacePressed.current || tool === "hand" || isReadOnly) {
       event.preventDefault();
       gesture.current = {
         startX: event.clientX,
@@ -348,7 +474,6 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
       return;
     }
 
-    if (mobileReadOnly && tool !== "hand") return;
     const point = screenToCanvas(event.clientX, event.clientY);
 
     if (tool === "eraser") {
@@ -359,17 +484,6 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
       eraserTrailRef.current = [point];
       setErasingIds(new Set());
       setEraserTrail([point]);
-      event.currentTarget.setPointerCapture(event.pointerId);
-      return;
-    }
-
-    if (tool === "hand") {
-      gesture.current = {
-        startX: event.clientX,
-        startY: event.clientY,
-        viewX: view.x,
-        viewY: view.y,
-      };
       event.currentTarget.setPointerCapture(event.pointerId);
       return;
     }
@@ -407,6 +521,9 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
   }
 
   function pointerMove(event: React.PointerEvent<SVGSVGElement>) {
+    const canvasPt = screenToCanvas(event.clientX, event.clientY);
+    updateCursor(canvasPt);
+
     if (rightClickRef.current) {
       const rc = rightClickRef.current;
       const dx = event.clientX - rc.startX;
@@ -425,33 +542,31 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
     }
 
     if (isMarqueeActive()) {
-      const point = screenToCanvas(event.clientX, event.clientY);
-      updateMarquee(point);
+      updateMarquee(canvasPt);
       return;
     }
 
     if (erasingRef.current) {
-      const point = screenToCanvas(event.clientX, event.clientY);
-      const previous = eraserPointRef.current || point;
-      const distance = Math.hypot(point.x - previous.x, point.y - previous.y);
+      const previous = eraserPointRef.current || canvasPt;
+      const distance = Math.hypot(canvasPt.x - previous.x, canvasPt.y - previous.y);
       const steps = Math.max(1, Math.ceil(distance / 6));
       const sourceElements = erasingSnapshotRef.current || elements;
 
       for (let step = 0; step <= steps; step++) {
         const sample = {
-          x: previous.x + (point.x - previous.x) * (step / steps),
-          y: previous.y + (point.y - previous.y) * (step / steps),
+          x: previous.x + (canvasPt.x - previous.x) * (step / steps),
+          y: previous.y + (canvasPt.y - previous.y) * (step / steps),
         };
         for (const element of sourceElements) {
-          if (element.locked) continue;
+          if (element.locked || activeLeases.has(element.id)) continue;
           if (eraserHitsElement(element, sample, 12)) {
             erasingIdsRef.current.add(element.id);
           }
         }
       }
 
-      eraserPointRef.current = point;
-      eraserTrailRef.current = [...eraserTrailRef.current.slice(-18), point];
+      eraserPointRef.current = canvasPt;
+      eraserTrailRef.current = [...eraserTrailRef.current.slice(-18), canvasPt];
       setEraserTrail(eraserTrailRef.current);
       setErasingIds(new Set(erasingIdsRef.current));
       return;
@@ -468,14 +583,13 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
     }
 
     if (isTransforming()) {
-      const point = screenToCanvas(event.clientX, event.clientY);
-      updateTransform(point, event.shiftKey || shiftPressedRef.current);
+      updateTransform(canvasPt, event.shiftKey || shiftPressedRef.current);
       return;
     }
 
     if (!draft) return;
     const isShift = event.shiftKey || shiftPressedRef.current;
-    let point = screenToCanvas(event.clientX, event.clientY);
+    let point = canvasPt;
     if (isShift) {
       point = { x: snapPosition(point.x, isShift), y: snapPosition(point.y, isShift) };
     }
@@ -508,7 +622,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
     if (rightClickRef.current) {
       const rc = rightClickRef.current;
       rightClickRef.current = null;
-      if (!rc.moved && !mobileReadOnly && event) {
+      if (!rc.moved && !isReadOnly && event) {
         if (rc.targetId && !selectedSet.has(rc.targetId)) {
           selectObject(rc.targetId);
         }
@@ -535,7 +649,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
         const releasePoint = screenToCanvas(event.clientX, event.clientY);
         eraserTrailRef.current = [...eraserTrailRef.current, releasePoint];
         for (const element of sourceElements) {
-          if (element.locked) continue;
+          if (element.locked || activeLeases.has(element.id)) continue;
           if (eraserHitsElement(element, releasePoint, 12)) {
             erasingIdsRef.current.add(element.id);
           }
@@ -544,7 +658,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
 
       for (const sample of eraserTrailRef.current) {
         for (const element of sourceElements) {
-          if (element.locked) continue;
+          if (element.locked || activeLeases.has(element.id)) continue;
           if (eraserHitsElement(element, sample, 12)) {
             erasingIdsRef.current.add(element.id);
           }
@@ -553,8 +667,9 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
 
       const removedIds = new Set(erasingIdsRef.current);
       if (removedIds.size > 0) {
-        const remaining = sourceElements.filter((element) => !removedIds.has(element.id));
-        commitChange(remaining, sourceElements);
+        commitChange((current) =>
+          current.filter((element) => !removedIds.has(element.id))
+        );
       }
 
       erasingRef.current = false;
@@ -569,6 +684,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
 
     if (isTransforming()) {
       finishTransform();
+      releaseLease();
       return;
     }
 
@@ -687,20 +803,36 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
     event: React.PointerEvent<SVGElement>,
     handle: ResizeHandle
   ) {
-    if (mobileReadOnly) return;
+    if (isReadOnly) return;
     event.stopPropagation();
+    const activeIds = selectedIdsRef.current;
+    const lease = acquireLease(activeIds);
+    if (!lease.granted) {
+      showNotice(`Obiekt jest obecnie edytowany przez: ${lease.holderName}`);
+      return;
+    }
     const point = screenToCanvas(event.clientX, event.clientY);
-    if (startResize(point, handle, selectedIdsRef.current, elements)) {
+    if (startResize(point, handle, activeIds, elements)) {
       document.getElementById("canvas-stage")?.setPointerCapture(event.pointerId);
+    } else {
+      releaseLease();
     }
   }
 
   function handleStartRotate(event: React.PointerEvent<SVGElement>) {
-    if (mobileReadOnly) return;
+    if (isReadOnly) return;
     event.stopPropagation();
+    const activeIds = selectedIdsRef.current;
+    const lease = acquireLease(activeIds);
+    if (!lease.granted) {
+      showNotice(`Obiekt jest obecnie edytowany przez: ${lease.holderName}`);
+      return;
+    }
     const point = screenToCanvas(event.clientX, event.clientY);
-    if (startRotate(point, selectedIdsRef.current, elements)) {
+    if (startRotate(point, activeIds, elements)) {
       document.getElementById("canvas-stage")?.setPointerCapture(event.pointerId);
+    } else {
+      releaseLease();
     }
   }
 
@@ -712,8 +844,8 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
 
     const common = {
       onPointerDown: (event: React.PointerEvent<SVGElement>) => {
-        if (isDraft || mobileReadOnly) return;
-        if (event.button === 2) return; // handled by SVG pointerDown for context menu / pan
+        if (isDraft || isReadOnly) return;
+        if (event.button === 2) return;
         if (tool !== "select") return;
 
         event.stopPropagation();
@@ -735,14 +867,22 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
           activeIds = [element.id];
         }
 
+        const lease = acquireLease(activeIds);
+        if (!lease.granted) {
+          showNotice(`Obiekt jest obecnie edytowany przez: ${lease.holderName}`);
+          return;
+        }
+
         const point = screenToCanvas(event.clientX, event.clientY);
         if (startMove(point, activeIds, elements)) {
           document.getElementById("canvas-stage")?.setPointerCapture(event.pointerId);
+        } else {
+          releaseLease();
         }
       },
       style: {
         cursor:
-          tool === "select"
+          !isReadOnly && tool === "select"
             ? element.locked
               ? "pointer"
               : "move"
@@ -975,7 +1115,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
       return;
     }
     const text = textEditor.value.trim();
-    if (text) {
+    if (text && !isReadOnly) {
       const newText: CanvasObject = {
         id: crypto.randomUUID(),
         type: "text",
@@ -1000,19 +1140,25 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
   return (
     <main className="board-shell">
       <header className="board-header">
-        <button className="icon-button" onClick={() => history.back()} aria-label="Wróć">
-          ←
+        <button
+          className="icon-button"
+          onClick={() => (window.location.href = "/")}
+          title="Wróć do listy tablic"
+          aria-label="Wróć"
+        >
+          <BackIcon size={18} />
         </button>
         <input
           value={boardTitle}
+          disabled={isReadOnly}
           onChange={(event) => setBoardTitle(event.target.value)}
           aria-label="Nazwa tablicy"
         />
-        <span className={`save-state ${saved ? "saved" : ""}`}>
-          {saved ? "Zapisano" : "Zapisywanie…"}
+        <span className={`save-state ${saveStatus}`}>
+          {SAVE_STATUS_LABELS[saveStatus]}
         </span>
 
-        {!mobileReadOnly && (
+        {!isReadOnly && (
           <div className="history-controls" aria-label="Historia zmian">
             <button
               className="icon-button"
@@ -1021,7 +1167,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
               title="Cofnij (Ctrl+Z)"
               aria-label="Cofnij"
             >
-              ↶
+              <UndoIcon size={17} />
             </button>
             <button
               className="icon-button"
@@ -1030,71 +1176,95 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
               title="Ponów (Ctrl+Shift+Z)"
               aria-label="Ponów"
             >
-              ↷
+              <RedoIcon size={17} />
             </button>
           </div>
         )}
 
         <div className="header-actions">
-          {smartSnap && <span className="mode-chip smart-snap-active">⌁ Dopasowanie</span>}
-          {mobileReadOnly && <button className="mode-chip">Tryb podglądu</button>}
-          <div className="presence">
-            <span>M</span>
-            <span>A</span>
-            <b>+3</b>
-          </div>
-          <button className="share-button">Udostępnij</button>
+          {smartSnap && !isReadOnly && (
+            <span className="mode-chip smart-snap-active">
+              <SnapIcon size={14} />
+              <span>Dopasowanie</span>
+            </span>
+          )}
+          {isReadOnly && (
+            <span className="mode-chip readonly-chip">Tylko podgląd</span>
+          )}
+          <PresenceBar
+            participants={participants}
+            connectionStatus={connectionStatus}
+          />
+          <button
+            className="share-button"
+            onClick={() => setShareOpen(true)}
+          >
+            Udostępnij
+          </button>
         </div>
       </header>
 
-      <aside className="toolbar" aria-label="Narzędzia">
-        {toolbarGroups.map((group, groupIndex) => (
-          <div className="toolbar-group" key={groupIndex}>
-            {group.map((toolId) => {
-              const item = tools.find((toolItem) => toolItem.id === toolId)!;
-              return (
+      {notice && (
+        <div className="board-toast" role="status">
+          {notice}
+        </div>
+      )}
+
+      {!isReadOnly && (
+        <aside className="toolbar" aria-label="Narzędzia">
+          {toolbarGroups.map((group, groupIndex) => (
+            <div className="toolbar-group" key={groupIndex}>
+              {group.map((toolId) => {
+                const item = tools.find((toolItem) => toolItem.id === toolId)!;
+                const tooltip = item.shortcut
+                  ? `${item.label} (${item.shortcut})`
+                  : item.label;
+                return (
+                  <button
+                    key={item.id}
+                    className={tool === item.id ? "active" : ""}
+                    onClick={() => setTool(item.id)}
+                    title={tooltip}
+                    data-tooltip={tooltip}
+                    aria-label={item.label}
+                  >
+                    <ToolIcon tool={item.id} size={18} />
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+
+          {tool === "pen" && (
+            <div className="pen-palette" aria-label="Kolor ołówka">
+              {penColors.map((color) => (
                 <button
-                  key={item.id}
-                  className={tool === item.id ? "active" : ""}
-                  onClick={() => setTool(item.id)}
-                  title={item.label}
-                  aria-label={item.label}
-                >
-                  <span>{item.icon}</span>
-                </button>
-              );
-            })}
-          </div>
-        ))}
+                  key={color}
+                  className={penColor === color ? "active" : ""}
+                  style={{ background: color }}
+                  onClick={() => setPenColor(color)}
+                  title={`Kolor ${color}`}
+                  aria-label={`Kolor ołówka ${color}`}
+                />
+              ))}
+            </div>
+          )}
 
-        {tool === "pen" && (
-          <div className="pen-palette" aria-label="Kolor ołówka">
-            {penColors.map((color) => (
-              <button
-                key={color}
-                className={penColor === color ? "active" : ""}
-                style={{ background: color }}
-                onClick={() => setPenColor(color)}
-                title={`Kolor ${color}`}
-                aria-label={`Kolor ołówka ${color}`}
-              />
-            ))}
-          </div>
-        )}
+          {selectedIds.length > 0 && anySelectedUnlocked && (
+            <button
+              className="delete-tool"
+              onClick={deleteSelected}
+              title="Usuń zaznaczenie (Delete)"
+              data-tooltip="Usuń zaznaczenie (Del)"
+              aria-label="Usuń zaznaczenie"
+            >
+              <TrashIcon size={17} />
+            </button>
+          )}
+        </aside>
+      )}
 
-        {selectedIds.length > 0 && anySelectedUnlocked && (
-          <button
-            className="delete-tool"
-            onClick={deleteSelected}
-            title="Usuń zaznaczenie (Delete)"
-            aria-label="Usuń zaznaczenie"
-          >
-            ×
-          </button>
-        )}
-      </aside>
-
-      {!mobileReadOnly && tool === "select" && selectedElements.length > 0 && (
+      {!isReadOnly && tool === "select" && selectedElements.length > 0 && (
         <ObjectProperties
           selectedElements={selectedElements}
           colors={penColors}
@@ -1110,20 +1280,24 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
         id="canvas-stage"
         className="canvas-stage"
         style={{
-          cursor:
-            tool === "eraser"
+          cursor: isReadOnly
+            ? "grab"
+            : tool === "eraser"
               ? "crosshair"
               : tool === "text"
                 ? "text"
                 : tool === "hand"
                   ? "grab"
-                  : undefined,
+                  : tool !== "select"
+                    ? "crosshair"
+                    : undefined,
         }}
         onWheel={handleWheel}
         onContextMenu={(event) => event.preventDefault()}
         onPointerDown={pointerDown}
         onPointerMove={pointerMove}
         onPointerUp={pointerUp}
+        onPointerLeave={() => updateCursor(null)}
       >
         <defs>
           <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -1135,7 +1309,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
 
           {elements.map((element) => renderElement(element))}
 
-          {!mobileReadOnly && tool === "select" && (
+          {!isReadOnly && tool === "select" && (
             <TransformOverlay
               selectedElements={selectedElements}
               selectionBounds={selectionBounds}
@@ -1203,21 +1377,35 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
               vectorEffect="non-scaling-stroke"
             />
           )}
+
+          <RemoteCursors
+            participants={participants}
+            elements={elements}
+            activeLeases={activeLeases}
+            zoom={view.zoom}
+          />
         </g>
       </svg>
 
       <div className="zoom-controls">
-        <button onClick={() => zoom(-0.1)} aria-label="Pomniejsz">
-          −
+        <button onClick={() => zoom(-0.1)} title="Pomniejsz" aria-label="Pomniejsz">
+          <ZoomOutIcon size={16} />
         </button>
-        <span>{Math.round(view.zoom * 100)}%</span>
-        <button onClick={() => zoom(0.1)} aria-label="Powiększ">
-          ＋
+        <button
+          className="zoom-reset"
+          onClick={() => setView((old) => ({ ...old, zoom: 1 }))}
+          title="Przywróć 100%"
+          aria-label="Przywróć powiększenie 100%"
+        >
+          {Math.round(view.zoom * 100)}%
+        </button>
+        <button onClick={() => zoom(0.1)} title="Powiększ" aria-label="Powiększ">
+          <ZoomInIcon size={16} />
         </button>
       </div>
 
       <ContextMenu
-        menu={contextMenu}
+        menu={isReadOnly ? null : contextMenu}
         hasSelection={selectedElements.length > 0}
         hasClipboard={hasClipboard}
         allLocked={allSelectedLocked}
@@ -1230,7 +1418,33 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
         onClose={() => setContextMenu(null)}
       />
 
-      {textEditor && (
+      <ShareModal
+        open={shareOpen}
+        boardId={boardId}
+        role={role}
+        ownerToken={ownerToken}
+        onClose={() => setShareOpen(false)}
+      />
+
+      {needsGuestJoin && (
+        <GuestJoinModal
+          boardTitle={inviteTitle}
+          role={role}
+          initialName={displayName}
+          error={accessError}
+          onJoin={(chosenName) => {
+            saveDisplayName(chosenName);
+            setDisplayName(chosenName);
+            setNeedsGuestJoin(false);
+            setAuthReady(true);
+          }}
+          onGoHome={() => {
+            window.location.href = "/";
+          }}
+        />
+      )}
+
+      {textEditor && !isReadOnly && (
         <textarea
           className="canvas-text-editor"
           aria-label="Tekst na tablicy"

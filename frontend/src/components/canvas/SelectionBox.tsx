@@ -14,8 +14,8 @@ export default function SelectionBox({
   isGroup = false,
 }: SelectionBoxProps) {
   const stroke = locked ? "#c96a4b" : "#6259c7";
-  const badgeSize = 20 / zoom;
-  const fontSize = 11 / zoom;
+  const badgeSize = 22 / zoom;
+  const iconScale = 12 / 24 / zoom;
 
   return (
     <g pointerEvents="none">
@@ -32,8 +32,8 @@ export default function SelectionBox({
       />
       {locked && (
         <g
-          transform={`translate(${bounds.x + bounds.width - badgeSize * 0.4}, ${
-            bounds.y - badgeSize * 0.6
+          transform={`translate(${bounds.x + bounds.width - badgeSize * 0.35}, ${
+            bounds.y - badgeSize * 0.65
           })`}
         >
           <rect
@@ -41,21 +41,23 @@ export default function SelectionBox({
             y={-badgeSize / 2}
             width={badgeSize}
             height={badgeSize}
-            rx={5 / zoom}
+            rx={6 / zoom}
             fill="#fff5f2"
             stroke="#c96a4b"
-            strokeWidth={1.2}
+            strokeWidth={1.3}
             vectorEffect="non-scaling-stroke"
           />
-          <text
-            x={0}
-            y={fontSize * 0.36}
-            textAnchor="middle"
-            fontSize={fontSize}
-            fill="#c96a4b"
+          <g
+            transform={`translate(${-12 * iconScale}, ${-12 * iconScale}) scale(${iconScale})`}
+            fill="none"
+            stroke="#c96a4b"
+            strokeWidth={2.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
           >
-            🔒
-          </text>
+            <rect x="5" y="11" width="14" height="10" rx="2.5" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+          </g>
         </g>
       )}
     </g>

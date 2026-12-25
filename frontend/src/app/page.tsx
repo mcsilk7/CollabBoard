@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { createOrRegisterBoard, saveOwnerToken } from "@/services/api";
 
 type Board = { id: string; title: string; updatedAt: string };
 
@@ -19,11 +20,17 @@ export default function HomePage() {
     }
   }, []);
 
-  function createBoard() {
+  async function createBoard() {
     const id = crypto.randomUUID();
     const board = { id, title: "Nowa tablica", updatedAt: new Date().toISOString() };
     const next = [board, ...boards];
     localStorage.setItem("collabboard_boards", JSON.stringify(next));
+    try {
+      const created = await createOrRegisterBoard({ id, title: board.title });
+      saveOwnerToken(created.id, created.ownerToken);
+    } catch {
+      // Backend may be offline; CanvasBoard will register on reconnect
+    }
     router.push(`/board/${id}`);
   }
 
