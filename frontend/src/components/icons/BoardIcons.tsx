@@ -151,6 +151,10 @@ export function ToolIcon({ tool, size = 18 }: { tool: Tool; size?: number }) {
       return <DiamondIcon size={size} />;
     case "triangle":
       return <TriangleIcon size={size} />;
+    case "image":
+      return <ImageUploadIcon size={size} />;
+    case "pdf":
+      return <FilePdfIcon size={size} />;
   }
 }
 
@@ -272,6 +276,37 @@ export function RotateResetIcon(props: IconProps) {
     <BaseIcon {...props}>
       <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
       <path d="M3 3v5h5" />
+    </BaseIcon>
+  );
+}
+
+export function ImageUploadIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <circle cx="8.5" cy="9.5" r="1.5" />
+      <path d="M21 15l-4.5-4.5L7 20" />
+    </BaseIcon>
+  );
+}
+
+export function FilePdfIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+      <polyline points="14 3 14 9 20 9" />
+      <path d="M8 14h8" />
+      <path d="M8 17h5" />
+    </BaseIcon>
+  );
+}
+
+export function ExternalLinkIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M14 4h6v6" />
+      <path d="M10 14L20 4" />
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
     </BaseIcon>
   );
 }

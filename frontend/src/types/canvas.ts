@@ -9,7 +9,9 @@ export type Tool =
   | "rectangle"
   | "ellipse"
   | "diamond"
-  | "triangle";
+  | "triangle"
+  | "image"
+  | "pdf";
 
 export type Point = {
   x: number;
@@ -117,4 +119,15 @@ export interface BoardInvite {
   expires_at: string | null;
   revoked_at: string | null;
   created_at: string;
+}
+
+export interface UploadedBoardFile {
+  id: string;
+  boardId: string;
+  fileName: string;
+  mimeType: string;
+  kind: "image" | "pdf";
+  ext: string;
+  sizeBytes: number;
+  createdAt: string;
 }

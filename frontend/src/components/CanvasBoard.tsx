@@ -19,12 +19,15 @@ import {
 } from "@/services/objectOperations";
 import {
   createOrRegisterBoard,
+  getBoardFileUrl,
   getStoredDisplayName,
   getStoredOwnerToken,
   resolveInviteToken,
   saveDisplayName,
   saveOwnerToken,
+  uploadBoardFile,
 } from "@/services/api";
+import { inspectPdfFile } from "@/services/pdfRenderer";
 import { useCollaboration } from "@/hooks/useCollaboration";
 import { useSelection } from "@/hooks/useSelection";
 import { useTransform } from "@/hooks/useTransform";
@@ -32,13 +35,16 @@ import { useClipboard } from "@/hooks/useClipboard";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import TransformOverlay from "@/components/canvas/TransformOverlay";
 import RemoteCursors from "@/components/canvas/RemoteCursors";
+import PdfPageObject from "@/components/canvas/PdfPageObject";
 import ContextMenu from "@/components/toolbar/ContextMenu";
 import ObjectProperties from "@/components/properties/ObjectProperties";
 import PresenceBar from "@/components/toolbar/PresenceBar";
 import ShareModal from "@/components/toolbar/ShareModal";
 import GuestJoinModal from "@/components/toolbar/GuestJoinModal";
+import PdfPreviewModal from "@/components/toolbar/PdfPreviewModal";
 import {
   BackIcon,
+  ImageUploadIcon,
   RedoIcon,
   SnapIcon,
   ToolIcon,
@@ -106,6 +112,10 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<{ url: string; fileName: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Auth & Guest join state
   const [authReady, setAuthReady] = useState(false);
@@ -409,6 +419,198 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
     if (isReadOnly) return;
     duplicate(selectedElements, commitChange, selectMultiple);
   }, [commitChange, duplicate, isReadOnly, selectMultiple, selectedElements]);
+
+  const measureImageFile = useCallback(async (file: File): Promise<{ width: number; height: number }> => {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 420;
+        const nw = img.naturalWidth || 320;
+        const nh = img.naturalHeight || 240;
+        const scale = Math.min(1, maxDim / Math.max(nw, nh));
+        URL.revokeObjectURL(url);
+        resolve({
+          width: Math.max(80, Math.round(nw * scale)),
+          height: Math.max(80, Math.round(nh * scale)),
+        });
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve({ width: 320, height: 240 });
+      };
+      img.src = url;
+    });
+  }, []);
+
+  const handleFilesUpload = useCallback(
+    async (fileList: FileList | File[], dropCanvasPoint?: Point) => {
+      if (isReadOnly) return;
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+
+      const stageRect = document.getElementById("canvas-stage")?.getBoundingClientRect();
+      const basePoint = dropCanvasPoint || {
+        x: ((stageRect?.width || 1000) / 2 - view.x) / view.zoom,
+        y: ((stageRect?.height || 700) / 2 - view.y) / view.zoom,
+      };
+
+      setUploadingFiles(true);
+      const createdObjects: CanvasObject[] = [];
+
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          if (file.size > 10 * 1024 * 1024) {
+            showNotice(`Plik „${file.name}” przekracza limit 10 MB.`);
+            continue;
+          }
+
+          const uploaded = await uploadBoardFile(
+            boardId,
+            { ownerToken, inviteToken },
+            file
+          );
+
+          const offset = i * 28;
+          if (uploaded.kind === "image") {
+            const dims = await measureImageFile(file);
+            createdObjects.push({
+              id: crypto.randomUUID(),
+              type: "image",
+              x: basePoint.x - dims.width / 2 + offset,
+              y: basePoint.y - dims.height / 2 + offset,
+              width: dims.width,
+              height: dims.height,
+              color: "#172033",
+              rotation: 0,
+              locked: false,
+              data: {
+                fileId: uploaded.id,
+                fileName: uploaded.fileName,
+                mimeType: uploaded.mimeType,
+                sizeBytes: uploaded.sizeBytes,
+              },
+            });
+          } else {
+            let pagesSpec = [{ pageNumber: 1, width: 520, height: 735 }];
+            let totalPages = 1;
+            try {
+              const inspected = await inspectPdfFile(file);
+              if (inspected.pages.length > 0) {
+                pagesSpec = inspected.pages;
+                totalPages = inspected.totalPages;
+              }
+            } catch {
+              // fallback to single A4-ratio page if client inspection fails
+            }
+
+            const pageGap = 24;
+            let currentY = basePoint.y - pagesSpec[0].height / 2 + offset;
+            const startX = basePoint.x - pagesSpec[0].width / 2 + offset;
+
+            for (const page of pagesSpec) {
+              createdObjects.push({
+                id: crypto.randomUUID(),
+                type: "pdf",
+                x: startX,
+                y: currentY,
+                width: page.width,
+                height: page.height,
+                color: "#e05666",
+                rotation: 0,
+                locked: false,
+                data: {
+                  fileId: uploaded.id,
+                  fileName: uploaded.fileName,
+                  mimeType: uploaded.mimeType,
+                  sizeBytes: uploaded.sizeBytes,
+                  pageNumber: page.pageNumber,
+                  totalPages,
+                },
+              });
+              currentY += page.height + pageGap;
+            }
+          }
+        }
+
+        if (createdObjects.length > 0) {
+          commitChange((old) => [...old, ...createdObjects]);
+          setTool("select");
+          selectMultiple(createdObjects.map((o) => o.id));
+          showNotice(
+            createdObjects.length === 1
+              ? `Dodano plik: ${String(createdObjects[0].data?.fileName || "")}`
+              : `Dodano pliki (${createdObjects.length})`
+          );
+        }
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Nie udało się wgrać pliku.";
+        showNotice(message);
+      } finally {
+        setUploadingFiles(false);
+      }
+    },
+    [
+      boardId,
+      commitChange,
+      inviteToken,
+      isReadOnly,
+      measureImageFile,
+      ownerToken,
+      selectMultiple,
+      showNotice,
+      view.x,
+      view.y,
+      view.zoom,
+    ]
+  );
+
+  const openPdfElement = useCallback(
+    (element: CanvasObject) => {
+      const fileId = typeof element.data?.fileId === "string" ? element.data.fileId : "";
+      if (!fileId) return;
+      const fileName =
+        typeof element.data?.fileName === "string"
+          ? element.data.fileName
+          : "Dokument.pdf";
+      const url = getBoardFileUrl(boardId, fileId, { ownerToken, inviteToken });
+      setPdfPreview({ url, fileName });
+    },
+    [boardId, inviteToken, ownerToken]
+  );
+
+  // Support pasting images (e.g. screenshots) directly from system clipboard
+  useEffect(() => {
+    if (isReadOnly || needsGuestJoin || shareOpen) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const items = event.clipboardData?.items;
+      if (!items) return;
+      const imageFiles: File[] = [];
+      for (const item of Array.from(items)) {
+        if (item.kind === "file" && (item.type.startsWith("image/") || item.type === "application/pdf")) {
+          const file = item.getAsFile();
+          if (file) imageFiles.push(file);
+        }
+      }
+      if (imageFiles.length > 0) {
+        event.preventDefault();
+        handleFilesUpload(imageFiles);
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [handleFilesUpload, isReadOnly, needsGuestJoin, shareOpen]);
 
   useKeyboardShortcuts({
     disabled: isReadOnly || needsGuestJoin || shareOpen,
@@ -896,6 +1098,73 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
       "data-element-id": element.id,
     };
 
+    if (element.type === "image") {
+      const fileId = typeof element.data?.fileId === "string" ? element.data.fileId : "";
+      const href = fileId
+        ? getBoardFileUrl(boardId, fileId, { ownerToken, inviteToken })
+        : "";
+      return (
+        <g key={element.id} {...common}>
+          <rect
+            x={x}
+            y={y}
+            width={width}
+            height={height}
+            rx={6}
+            fill="#f4f5fa"
+            stroke="#dfe3ec"
+            strokeWidth={1}
+          />
+          {href && (
+            <image
+              href={href}
+              x={x}
+              y={y}
+              width={width}
+              height={height}
+              preserveAspectRatio="none"
+            />
+          )}
+        </g>
+      );
+    }
+    if (element.type === "pdf") {
+      const fileId = typeof element.data?.fileId === "string" ? element.data.fileId : "";
+      const pdfUrl = fileId
+        ? getBoardFileUrl(boardId, fileId, { ownerToken, inviteToken })
+        : "";
+      const fileName =
+        typeof element.data?.fileName === "string"
+          ? element.data.fileName
+          : "Dokument.pdf";
+      const pageNumber =
+        typeof element.data?.pageNumber === "number" ? element.data.pageNumber : 1;
+      const totalPages =
+        typeof element.data?.totalPages === "number" ? element.data.totalPages : 1;
+
+      return (
+        <g
+          key={element.id}
+          {...common}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            openPdfElement(element);
+          }}
+        >
+          <PdfPageObject
+            x={x}
+            y={y}
+            width={width}
+            height={height}
+            pdfUrl={pdfUrl}
+            fileName={fileName}
+            pageNumber={pageNumber}
+            totalPages={totalPages}
+            borderColor={element.color}
+          />
+        </g>
+      );
+    }
     if (element.type === "text") {
       return (
         <text
@@ -1138,7 +1407,43 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
   const anySelectedUnlocked = selectedElements.some((el) => !el.locked);
 
   return (
-    <main className="board-shell">
+    <main
+      className="board-shell"
+      onDragOver={(event) => {
+        if (isReadOnly) return;
+        if (Array.from(event.dataTransfer.types).includes("Files")) {
+          event.preventDefault();
+          setIsDraggingFiles(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget === event.target) {
+          setIsDraggingFiles(false);
+        }
+      }}
+      onDrop={(event) => {
+        if (isReadOnly) return;
+        event.preventDefault();
+        setIsDraggingFiles(false);
+        if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+          const dropPt = screenToCanvas(event.clientX, event.clientY);
+          handleFilesUpload(event.dataTransfer.files, dropPt);
+        }
+      }}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+        multiple
+        hidden
+        onChange={(event) => {
+          if (event.target.files && event.target.files.length > 0) {
+            handleFilesUpload(event.target.files);
+            event.target.value = "";
+          }
+        }}
+      />
       <header className="board-header">
         <button
           className="icon-button"
@@ -1250,6 +1555,19 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
             </div>
           )}
 
+          <div className="toolbar-group">
+            <button
+              type="button"
+              disabled={uploadingFiles}
+              onClick={() => fileInputRef.current?.click()}
+              title="Wgraj zdjęcie lub PDF (lub przeciągnij na tablicę)"
+              data-tooltip={uploadingFiles ? "Wgrywanie…" : "Wgraj zdjęcie / PDF"}
+              aria-label="Wgraj zdjęcie lub PDF"
+            >
+              <ImageUploadIcon size={18} />
+            </button>
+          </div>
+
           {selectedIds.length > 0 && anySelectedUnlocked && (
             <button
               className="delete-tool"
@@ -1273,7 +1591,18 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
           onToggleLock={toggleLockSelected}
           onDuplicate={handleDuplicate}
           onDelete={deleteSelected}
+          onOpenPdf={openPdfElement}
         />
+      )}
+
+      {isDraggingFiles && !isReadOnly && (
+        <div className="drop-overlay" aria-hidden="true">
+          <div className="drop-overlay-card">
+            <ImageUploadIcon size={32} />
+            <strong>Upuść obraz lub plik PDF</strong>
+            <small>PNG, JPG, WebP, GIF, PDF (maks. 10 MB)</small>
+          </div>
+        </div>
       )}
 
       <svg
@@ -1424,6 +1753,11 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
         role={role}
         ownerToken={ownerToken}
         onClose={() => setShareOpen(false)}
+      />
+
+      <PdfPreviewModal
+        file={pdfPreview}
+        onClose={() => setPdfPreview(null)}
       />
 
       {needsGuestJoin && (

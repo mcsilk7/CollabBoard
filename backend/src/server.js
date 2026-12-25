@@ -1,9 +1,16 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import express from "express";
 import cors from "cors";
+import multer from "multer";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
-import { closeDb, initDb, isPostgresReady } from "./db.js";
+import { closeDb, getPool, initDb, isPostgresReady } from "./db.js";
+import {
+  MAX_UPLOAD_BYTES,
+  readBoardFile,
+  saveBoardFile,
+} from "./files.js";
 import {
   createRateLimiter,
   extractClientIp,
@@ -30,6 +37,10 @@ app.use(express.json({ limit: "2mb" }));
 
 const roomManager = new RoomManager();
 const authRateLimiter = createRateLimiter({ windowMs: 60_000, maxAttempts: 60 });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
+});
 
 async function authorizeAccess({ boardId, ownerToken, inviteToken, countUse = false }) {
   if (!isValidBoardId(boardId)) {
@@ -320,6 +331,100 @@ app.delete("/api/boards/:id/invites/:inviteId", async (req, res) => {
   } catch (err) {
     console.error("DELETE /api/boards/:id/invites/:inviteId error:", err);
     res.status(500).json({ error: "Failed to revoke invite" });
+  }
+});
+
+// Upload image or PDF attachment (owner or editor only; validated by magic bytes)
+app.post("/api/boards/:id/files", async (req, res) => {
+  const ip = extractClientIp(req);
+  if (!authRateLimiter(ip)) {
+    return res.status(429).json({ error: "Too many requests" });
+  }
+
+  try {
+    const auth = await authorizeAccess({
+      boardId: req.params.id,
+      ownerToken: req.header("x-owner-token"),
+      inviteToken: req.header("x-invite-token"),
+    });
+    if (!auth.allowed) {
+      return res.status(auth.status).json({ error: auth.reason });
+    }
+    if (auth.role === "viewer") {
+      return res.status(403).json({ error: "Viewer cannot upload files" });
+    }
+
+    upload.single("file")(req, res, async (multerErr) => {
+      if (multerErr) {
+        const status = multerErr.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+        return res.status(status).json({
+          error:
+            multerErr.code === "LIMIT_FILE_SIZE"
+              ? "Plik przekracza maksymalny rozmiar 10 MB."
+              : multerErr.message,
+        });
+      }
+
+      if (!req.file || !req.file.buffer) {
+        return res.status(400).json({ error: "Brak pliku w żądaniu." });
+      }
+
+      try {
+        const meta = saveBoardFile({
+          boardId: auth.board.id,
+          buffer: req.file.buffer,
+          originalName: req.file.originalname,
+        });
+
+        if (isPostgresReady()) {
+          await getPool().query(
+            `INSERT INTO board_files (id, board_id, file_name, mime_type, ext, size_bytes)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [meta.id, meta.boardId, meta.fileName, meta.mimeType, meta.ext, meta.sizeBytes]
+          );
+        }
+
+        res.status(201).json({ file: meta });
+      } catch (validationErr) {
+        res.status(400).json({ error: validationErr.message });
+      }
+    });
+  } catch (err) {
+    console.error("POST /api/boards/:id/files error:", err);
+    res.status(500).json({ error: "Failed to upload file" });
+  }
+});
+
+// Download / view board file attachment (owner, editor, or viewer of THIS board)
+app.get("/api/boards/:id/files/:fileId", async (req, res) => {
+  try {
+    const ownerToken = req.header("x-owner-token") || req.query.ownerToken;
+    const inviteToken = req.header("x-invite-token") || req.query.inviteToken;
+    const auth = await authorizeAccess({
+      boardId: req.params.id,
+      ownerToken,
+      inviteToken,
+    });
+    if (!auth.allowed) {
+      return res.status(auth.status).json({ error: auth.reason });
+    }
+
+    const record = readBoardFile(auth.board.id, req.params.fileId);
+    if (!record) {
+      return res.status(404).json({ error: "File not found" });
+    }
+
+    res.setHeader("Content-Type", record.meta.mimeType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Cache-Control", "private, max-age=86400");
+    res.setHeader(
+      "Content-Disposition",
+      `inline; filename="${encodeURIComponent(record.meta.fileName)}"`
+    );
+    fs.createReadStream(record.filePath).pipe(res);
+  } catch (err) {
+    console.error("GET /api/boards/:id/files/:fileId error:", err);
+    res.status(500).json({ error: "Failed to read file" });
   }
 });
 

@@ -146,6 +146,18 @@ h1 { margin:0; font-size:38px; letter-spacing:-.03em; }
 .properties-actions button:hover:not(:disabled) { background:#f5f6fc; border-color:#cfd4ec; }
 .properties-actions button.active { background:#fff5f2; border-color:#f0c4b5; color:#c96a4b; }
 .properties-actions button.danger { grid-column:1 / -1; color:#d94d66; }
+.properties-actions button.primary-action-btn { grid-column:1 / -1; background:#f4f3ff; border-color:#d5d2f7; color:var(--purple); }
+.properties-actions button.primary-action-btn:hover { background:#eae8ff; }
+.drop-overlay { position:fixed; inset:0; z-index:55; background:rgba(91,91,214,.12); backdrop-filter:blur(2px); display:grid; place-items:center; pointer-events:none; }
+.drop-overlay-card { padding:26px 34px; border:2px dashed var(--purple); border-radius:18px; background:rgba(255,255,255,.96); color:var(--purple); display:flex; flex-direction:column; align-items:center; gap:8px; box-shadow:0 18px 42px rgba(23,32,51,.14); }
+.drop-overlay-card small { color:var(--muted); font-size:12px; }
+.pdf-modal { max-width:920px; height:86vh; display:flex; flex-direction:column; }
+.pdf-modal-title { display:flex; align-items:center; gap:9px; color:var(--ink); min-width:0; }
+.pdf-modal-title h2 { font-size:17px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pdf-modal-actions { display:flex; align-items:center; gap:8px; flex-shrink:0; }
+.pdf-open-link { height:36px; padding:0 12px; border:1px solid var(--line); border-radius:9px; background:#fff; color:var(--ink); text-decoration:none; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px; }
+.pdf-open-link:hover { border-color:var(--purple); color:var(--purple); }
+.pdf-frame { flex:1; width:100%; border:1px solid var(--line); border-radius:10px; background:#f7f8fb; }
 .properties-actions button.danger:hover:not(:disabled) { background:#fff2f4; border-color:#f4c5cd; }
 .properties-actions button:disabled { opacity:.4; cursor:not-allowed; }
 @media (max-width:760px){

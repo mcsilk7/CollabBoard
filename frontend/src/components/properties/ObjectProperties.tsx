@@ -3,6 +3,7 @@
 import { CanvasObject } from "@/types/canvas";
 import {
   DuplicateIcon,
+  ExternalLinkIcon,
   LockIcon,
   RotateResetIcon,
   TrashIcon,
@@ -17,6 +18,7 @@ interface ObjectPropertiesProps {
   onToggleLock: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onOpenPdf?: (element: CanvasObject) => void;
 }
 
 export default function ObjectProperties({
@@ -27,6 +29,7 @@ export default function ObjectProperties({
   onToggleLock,
   onDuplicate,
   onDelete,
+  onOpenPdf,
 }: ObjectPropertiesProps) {
   if (selectedElements.length === 0) return null;
 
@@ -104,6 +107,17 @@ export default function ObjectProperties({
       )}
 
       <div className="properties-actions">
+        {single?.type === "pdf" && onOpenPdf && (
+          <button
+            type="button"
+            className="primary-action-btn"
+            onClick={() => onOpenPdf(single)}
+            title="Otwórz podgląd pliku PDF"
+          >
+            <ExternalLinkIcon size={14} />
+            <span>Otwórz PDF</span>
+          </button>
+        )}
         <button
           type="button"
           className={allLocked ? "active" : ""}

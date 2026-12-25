@@ -1,4 +1,4 @@
-import type { BoardInvite, BoardRole } from "@/types/canvas";
+import type { BoardInvite, BoardRole, UploadedBoardFile } from "@/types/canvas";
 
 export function getApiBaseUrl(): string {
   if (typeof process !== "undefined" && process.env.NEXT_PUBLIC_API_URL) {
@@ -142,4 +142,45 @@ export async function patchBoardMeta(
     headers,
     body: JSON.stringify(patch),
   }).catch(() => {});
+}
+
+export async function uploadBoardFile(
+  boardId: string,
+  credentials: { ownerToken?: string | null; inviteToken?: string | null },
+  file: File
+): Promise<UploadedBoardFile> {
+  const headers: Record<string, string> = {};
+  if (credentials.ownerToken) headers["x-owner-token"] = credentials.ownerToken;
+  if (credentials.inviteToken) headers["x-invite-token"] = credentials.inviteToken;
+
+  const formData = new FormData();
+  formData.append("file", file);
+
+  const res = await fetch(
+    `${getApiBaseUrl()}/api/boards/${encodeURIComponent(boardId)}/files`,
+    {
+      method: "POST",
+      headers,
+      body: formData,
+    }
+  );
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `HTTP ${res.status}`);
+  }
+  return data.file as UploadedBoardFile;
+}
+
+export function getBoardFileUrl(
+  boardId: string,
+  fileId: string,
+  credentials: { ownerToken?: string | null; inviteToken?: string | null }
+): string {
+  const params = new URLSearchParams();
+  if (credentials.ownerToken) params.set("ownerToken", credentials.ownerToken);
+  if (credentials.inviteToken) params.set("inviteToken", credentials.inviteToken);
+  return `${getApiBaseUrl()}/api/boards/${encodeURIComponent(
+    boardId
+  )}/files/${encodeURIComponent(fileId)}?${params.toString()}`;
 }
