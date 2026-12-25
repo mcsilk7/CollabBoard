@@ -11,7 +11,8 @@ export type Tool =
   | "diamond"
   | "triangle"
   | "image"
-  | "pdf";
+  | "pdf"
+  | "docx";
 
 export type Point = {
   x: number;
@@ -126,7 +127,7 @@ export interface UploadedBoardFile {
   boardId: string;
   fileName: string;
   mimeType: string;
-  kind: "image" | "pdf";
+  kind: "image" | "pdf" | "docx";
   ext: string;
   sizeBytes: number;
   createdAt: string;

@@ -155,6 +155,8 @@ export function ToolIcon({ tool, size = 18 }: { tool: Tool; size?: number }) {
       return <ImageUploadIcon size={size} />;
     case "pdf":
       return <FilePdfIcon size={size} />;
+    case "docx":
+      return <FileDocxIcon size={size} />;
   }
 }
 
@@ -297,6 +299,18 @@ export function FilePdfIcon(props: IconProps) {
       <polyline points="14 3 14 9 20 9" />
       <path d="M8 14h8" />
       <path d="M8 17h5" />
+    </BaseIcon>
+  );
+}
+
+export function FileDocxIcon(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
+      <polyline points="14 3 14 9 20 9" />
+      <path d="M8 13h8" />
+      <path d="M8 16h8" />
+      <path d="M8 19h5" />
     </BaseIcon>
   );
 }

@@ -9,12 +9,16 @@ const DEFAULT_STORAGE_DIR = path.resolve(__dirname, "../../storage");
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
+const DOCX_MIME =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
 const ALLOWED_TYPES = {
   "image/png": { ext: "png", kind: "image" },
   "image/jpeg": { ext: "jpg", kind: "image" },
   "image/webp": { ext: "webp", kind: "image" },
   "image/gif": { ext: "gif", kind: "image" },
   "application/pdf": { ext: "pdf", kind: "pdf" },
+  [DOCX_MIME]: { ext: "docx", kind: "docx" },
 };
 
 function getFilesRoot() {
@@ -71,6 +75,17 @@ export function detectFileTypeFromBuffer(buffer) {
     return { mimeType: "application/pdf", ...ALLOWED_TYPES["application/pdf"] };
   }
 
+  // DOCX: ZIP header (PK\x03\x04) containing Office Open XML Word markers
+  if (
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    buffer[2] === 0x03 &&
+    buffer[3] === 0x04 &&
+    buffer.includes(Buffer.from("word/document.xml", "ascii"))
+  ) {
+    return { mimeType: DOCX_MIME, ...ALLOWED_TYPES[DOCX_MIME] };
+  }
+
   return null;
 }
 
@@ -93,7 +108,9 @@ export function saveBoardFile({ boardId, buffer, originalName }) {
 
   const detected = detectFileTypeFromBuffer(buffer);
   if (!detected) {
-    throw new Error("Unsupported or invalid file format (allowed: PNG, JPG, WebP, GIF, PDF)");
+    throw new Error(
+      "Nieobsługiwany format pliku (dozwolone: PNG, JPG, WebP, GIF, PDF, DOCX)."
+    );
   }
 
   const fileId = crypto.randomUUID();

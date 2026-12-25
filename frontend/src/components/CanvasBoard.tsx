@@ -28,6 +28,7 @@ import {
   uploadBoardFile,
 } from "@/services/api";
 import { inspectPdfFile } from "@/services/pdfRenderer";
+import { inspectDocxFile } from "@/services/docxRenderer";
 import { useCollaboration } from "@/hooks/useCollaboration";
 import { useSelection } from "@/hooks/useSelection";
 import { useTransform } from "@/hooks/useTransform";
@@ -36,12 +37,14 @@ import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import TransformOverlay from "@/components/canvas/TransformOverlay";
 import RemoteCursors from "@/components/canvas/RemoteCursors";
 import PdfPageObject from "@/components/canvas/PdfPageObject";
+import DocxPageObject from "@/components/canvas/DocxPageObject";
 import ContextMenu from "@/components/toolbar/ContextMenu";
 import ObjectProperties from "@/components/properties/ObjectProperties";
 import PresenceBar from "@/components/toolbar/PresenceBar";
 import ShareModal from "@/components/toolbar/ShareModal";
 import GuestJoinModal from "@/components/toolbar/GuestJoinModal";
 import PdfPreviewModal from "@/components/toolbar/PdfPreviewModal";
+import DocxPreviewModal from "@/components/toolbar/DocxPreviewModal";
 import {
   BackIcon,
   ImageUploadIcon,
@@ -115,6 +118,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
   const [pdfPreview, setPdfPreview] = useState<{ url: string; fileName: string } | null>(null);
+  const [docxPreview, setDocxPreview] = useState<{ url: string; fileName: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Auth & Guest join state
@@ -492,6 +496,25 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
                 sizeBytes: uploaded.sizeBytes,
               },
             });
+          } else if (uploaded.kind === "docx") {
+            const dims = await inspectDocxFile(file);
+            createdObjects.push({
+              id: crypto.randomUUID(),
+              type: "docx",
+              x: basePoint.x - dims.width / 2 + offset,
+              y: basePoint.y - dims.height / 2 + offset,
+              width: dims.width,
+              height: dims.height,
+              color: "#2b7cd3",
+              rotation: 0,
+              locked: false,
+              data: {
+                fileId: uploaded.id,
+                fileName: uploaded.fileName,
+                mimeType: uploaded.mimeType,
+                sizeBytes: uploaded.sizeBytes,
+              },
+            });
           } else {
             let pagesSpec = [{ pageNumber: 1, width: 520, height: 735 }];
             let totalPages = 1;
@@ -577,6 +600,20 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
           : "Dokument.pdf";
       const url = getBoardFileUrl(boardId, fileId, { ownerToken, inviteToken });
       setPdfPreview({ url, fileName });
+    },
+    [boardId, inviteToken, ownerToken]
+  );
+
+  const openDocxElement = useCallback(
+    (element: CanvasObject) => {
+      const fileId = typeof element.data?.fileId === "string" ? element.data.fileId : "";
+      if (!fileId) return;
+      const fileName =
+        typeof element.data?.fileName === "string"
+          ? element.data.fileName
+          : "Dokument.docx";
+      const url = getBoardFileUrl(boardId, fileId, { ownerToken, inviteToken });
+      setDocxPreview({ url, fileName });
     },
     [boardId, inviteToken, ownerToken]
   );
@@ -1128,6 +1165,37 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
         </g>
       );
     }
+    if (element.type === "docx") {
+      const fileId = typeof element.data?.fileId === "string" ? element.data.fileId : "";
+      const docxUrl = fileId
+        ? getBoardFileUrl(boardId, fileId, { ownerToken, inviteToken })
+        : "";
+      const fileName =
+        typeof element.data?.fileName === "string"
+          ? element.data.fileName
+          : "Dokument.docx";
+
+      return (
+        <g
+          key={element.id}
+          {...common}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            openDocxElement(element);
+          }}
+        >
+          <DocxPageObject
+            x={x}
+            y={y}
+            width={width}
+            height={height}
+            docxUrl={docxUrl}
+            fileName={fileName}
+            borderColor={element.color}
+          />
+        </g>
+      );
+    }
     if (element.type === "pdf") {
       const fileId = typeof element.data?.fileId === "string" ? element.data.fileId : "";
       const pdfUrl = fileId
@@ -1434,7 +1502,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+        accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         multiple
         hidden
         onChange={(event) => {
@@ -1560,9 +1628,9 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
               type="button"
               disabled={uploadingFiles}
               onClick={() => fileInputRef.current?.click()}
-              title="Wgraj zdjęcie lub PDF (lub przeciągnij na tablicę)"
-              data-tooltip={uploadingFiles ? "Wgrywanie…" : "Wgraj zdjęcie / PDF"}
-              aria-label="Wgraj zdjęcie lub PDF"
+              title="Wgraj zdjęcie, PDF lub DOCX (lub przeciągnij na tablicę)"
+              data-tooltip={uploadingFiles ? "Wgrywanie…" : "Wgraj obraz / PDF / DOCX"}
+              aria-label="Wgraj zdjęcie, PDF lub DOCX"
             >
               <ImageUploadIcon size={18} />
             </button>
@@ -1592,6 +1660,7 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
           onDuplicate={handleDuplicate}
           onDelete={deleteSelected}
           onOpenPdf={openPdfElement}
+          onOpenDocx={openDocxElement}
         />
       )}
 
@@ -1599,8 +1668,8 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
         <div className="drop-overlay" aria-hidden="true">
           <div className="drop-overlay-card">
             <ImageUploadIcon size={32} />
-            <strong>Upuść obraz lub plik PDF</strong>
-            <small>PNG, JPG, WebP, GIF, PDF (maks. 10 MB)</small>
+            <strong>Upuść obraz, PDF lub dokument DOCX</strong>
+            <small>PNG, JPG, WebP, GIF, PDF, DOCX (maks. 10 MB)</small>
           </div>
         </div>
       )}
@@ -1758,6 +1827,11 @@ export default function CanvasBoard({ boardId }: { boardId: string }) {
       <PdfPreviewModal
         file={pdfPreview}
         onClose={() => setPdfPreview(null)}
+      />
+
+      <DocxPreviewModal
+        file={docxPreview}
+        onClose={() => setDocxPreview(null)}
       />
 
       {needsGuestJoin && (

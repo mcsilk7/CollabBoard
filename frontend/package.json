@@ -13,6 +13,7 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "lib0": "^0.2.121",
+    "mammoth": "^1.13.1",
     "next": "^15.5.7",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",

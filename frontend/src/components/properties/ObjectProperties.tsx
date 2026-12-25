@@ -19,6 +19,7 @@ interface ObjectPropertiesProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onOpenPdf?: (element: CanvasObject) => void;
+  onOpenDocx?: (element: CanvasObject) => void;
 }
 
 export default function ObjectProperties({
@@ -30,6 +31,7 @@ export default function ObjectProperties({
   onDuplicate,
   onDelete,
   onOpenPdf,
+  onOpenDocx,
 }: ObjectPropertiesProps) {
   if (selectedElements.length === 0) return null;
 
@@ -116,6 +118,17 @@ export default function ObjectProperties({
           >
             <ExternalLinkIcon size={14} />
             <span>Otwórz PDF</span>
+          </button>
+        )}
+        {single?.type === "docx" && onOpenDocx && (
+          <button
+            type="button"
+            className="primary-action-btn"
+            onClick={() => onOpenDocx(single)}
+            title="Otwórz pełny podgląd dokumentu DOCX"
+          >
+            <ExternalLinkIcon size={14} />
+            <span>Otwórz DOCX</span>
           </button>
         )}
         <button
